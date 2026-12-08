@@ -55,6 +55,7 @@ document.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.isC
 <script>(function(){const b=document.getElementById('secol-scroll-top');if(!b)return;let pending=false;function refresh(){pending=false;b.hidden=window.scrollY<420}addEventListener('scroll',()=>{if(!pending){pending=true;requestAnimationFrame(refresh)}},{passive:true});b.addEventListener('click',()=>window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}));refresh()})();</script>
 
 <script defer src="https://semicolonxss.github.io/Formwheel/shared/share-card-v2.js?v=20261123"></script>
+<script id="fw-winter-gift-2026">(()=>{'use strict';const now=Date.now(),end=Date.parse('2026-12-28T00:00:00+09:00');if(now<Date.parse('2026-12-24T00:00:00+09:00')||now>=end)return;const gift=document.createElement('a');gift.href='https://semicolonxss.github.io/Formwheel/?winterGift=Quiz';gift.textContent='🎁';gift.setAttribute('aria-label','겨울 축제 선물 수집');gift.style.cssText='display:inline-block;font-size:22px;margin:14px;padding:8px;text-decoration:none';document.body.append(gift);setTimeout(()=>{gift.remove();},end-now)})();</script>
 </body>
 </html>
 
