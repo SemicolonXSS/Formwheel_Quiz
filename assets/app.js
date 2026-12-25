@@ -229,7 +229,7 @@
 
   // ---------- render router ----------
   function render(){
-    if(!fbReady){
+    if(!fbReady && !['home','host-setup','dry-run'].includes(S.screen)){
       app.innerHTML = navbarHtml('') +
         '<main><div class="stage"><div class="card">' +
           '<h1 class="title">연결에 문제가 있어요</h1>' +
@@ -240,6 +240,7 @@
     }
     if(S.screen === 'home') return renderHome();
     if(S.screen === 'host-setup') return renderHostSetup();
+    if(S.screen === 'dry-run') return renderDryRun();
     if(S.screen === 'host-lobby') return renderHostLobby();
     if(S.screen === 'host-question') return renderHostQuestion();
     if(S.screen === 'host-reveal') return renderHostReveal();
@@ -333,6 +334,7 @@
         '<div id="qlist"></div>' +
         '<button class="btn ghost" id="addQ" style="margin-bottom:12px;">질문 추가</button>' +
         '<button class="btn ghost" id="saveDraftBtn" style="margin-bottom:18px;">지금 임시저장</button>' +
+        '<button class="btn ghost" id="dryRunBtn" style="margin-bottom:12px;">테스트 플레이 (DRY RUN)</button>' +
         '<button class="btn" id="createGame">게임 만들고 코드 받기</button>' +
         '<div class="errmsg" id="createErr"></div>' +
       '</div></main>';
@@ -396,15 +398,15 @@
       }
     }
 
+    document.getElementById('dryRunBtn').onclick = function(){
+      if(!validateQuestions(qs)) return;
+      dryRun = {questions: qs.map(q=>({text:q.text,choices:q.choices.slice(),correct:q.correct})), timeLimit:draftTimeLimit,index:0,results:[],startedAt:Date.now()};
+      goto('dry-run');
+    };
     document.getElementById('createGame').onclick = async function(){
       var errEl = document.getElementById('createErr');
-      for(var i=0;i<qs.length;i++){
-        var q = qs[i];
-        if(!q.text.trim() || q.choices.some(function(c){ return !c.trim(); })){
-          errEl.textContent = '모든 문제와 보기 4개를 채워주세요.';
-          return;
-        }
-      }
+      if(!validateQuestions(qs)) return;
+      if(!fbReady){ errEl.textContent='온라인 연결 후 게임을 만들어주세요.'; return; }
       errEl.textContent = '생성 중...';
       var pin = null;
       for(var a=0;a<8;a++){
@@ -713,6 +715,59 @@
     }
   }
 
+  function validateQuestions(qs){
+    if(!qs.length || qs.some(q=>!q.text.trim() || q.choices.length!==4 || q.choices.some(c=>!c.trim()) || !Number.isInteger(q.correct) || q.correct<0 || q.correct>3)){
+      document.getElementById('createErr').textContent='모든 문제와 보기 4개, 정답을 채워주세요.';
+      return false;
+    }
+    return true;
+  }
+  function gradeAnswer(q, choiceIdx, elapsedSec, timeLimit){
+    var correct = choiceIdx === q.correct && elapsedSec <= timeLimit;
+    var points = correct ? Math.round(500 + 500 * Math.max(0, 1 - elapsedSec / timeLimit)) : 0;
+    return {correct, points};
+  }
+  var dryRun = null;
+  function answerDryRun(choice){
+    if(!dryRun || dryRun.results.length!==dryRun.index || dryRun.index>=dryRun.questions.length) return;
+    var elapsed = Math.max(0,(Date.now()-dryRun.startedAt)/1000);
+    var result = gradeAnswer(dryRun.questions[dryRun.index],choice,elapsed,dryRun.timeLimit);
+    dryRun.results.push({...result,choice});
+    clearTimers();
+    renderDryRun();
+  }
+  function renderDryRun(){
+    var run = dryRun;
+    if(!run) return goto('host-setup');
+    var q = run.questions[run.index], result=run.results[run.index];
+    var complete = run.index>=run.questions.length;
+    var content;
+    if(complete){
+      var count=run.results.filter(r=>r.correct).length, points=run.results.reduce((a,r)=>a+r.points,0);
+      content='<h2>테스트 결과</h2><p>'+count+' / '+run.questions.length+' 정답 · '+points+'점</p>'+
+        run.questions.map((question,i)=>'<div class="card"><b>'+escapeHtml(question.text)+'</b><p>응답: '+escapeHtml(run.results[i].choice===null?'시간 초과':question.choices[run.results[i].choice])+' · 정답: '+escapeHtml(question.choices[question.correct])+' · '+run.results[i].points+'점</p></div>').join('')+
+        '<button class="btn" id="dryAgain">다시 테스트</button>';
+    }else if(result){
+      content='<h2>'+(result.choice===null?'시간 초과':result.correct?'정답이에요!':'아쉬워요')+'</h2><p>정답: '+escapeHtml(q.choices[q.correct])+' · +'+result.points+'점</p><button class="btn" id="dryNext">다음</button>';
+    }else{
+      content='<p>'+ (run.index+1)+' / '+run.questions.length+'</p><div class="timerbar-track"><div class="timerbar-fill" id="dryTimer" style="width:100%"></div></div><div class="qtext">'+escapeHtml(q.text)+'</div><div class="choices-grid">'+q.choices.map((c,i)=>'<button class="choice-btn '+['a','b','c','d'][i]+'" data-i="'+i+'">'+escapeHtml(c)+'</button>').join('')+'</div>';
+    }
+    app.innerHTML=navbarHtml('DRY RUN')+'<main><div class="stage"><p class="sub" role="status">테스트 전용 · 실제 방, 점수, 저장 데이터에 반영되지 않습니다.</p>'+content+'<button class="btn ghost" id="dryExit">편집기로 돌아가기</button></div></main>';
+    wireNavbar();
+    document.getElementById('dryExit').onclick=function(){dryRun=null;goto('host-setup')};
+    if(complete) document.getElementById('dryAgain').onclick=function(){run.index=0;run.results=[];run.startedAt=Date.now();renderDryRun()};
+    else if(result) document.getElementById('dryNext').onclick=function(){run.index++;run.startedAt=Date.now();renderDryRun()};
+    else {
+      app.querySelectorAll('.choice-btn').forEach(btn=>btn.onclick=()=>answerDryRun(+btn.dataset.i));
+      questionTickTimer=setInterval(function(){
+        var elapsed=(Date.now()-run.startedAt)/1000;
+        var fill=document.getElementById('dryTimer');
+        if(fill)fill.style.width=Math.max(0,100*(1-elapsed/run.timeLimit))+'%';
+        if(elapsed>=run.timeLimit)answerDryRun(null);
+      },100);
+    }
+  }
+
   // ---------- PLAYER: question ----------
   function renderPlayerQuestion(){
     var qi = S._qIndex;
@@ -763,9 +818,8 @@
     });
 
     var elapsedSec = Math.max(0, (Date.now() - S._questionStartedAt) / 1000);
-    var isCorrect = choiceIdx === q.correct && elapsedSec <= S.meta.timeLimit;
-    var speedRatio = Math.max(0, 1 - elapsedSec / S.meta.timeLimit);
-    var points = isCorrect ? Math.round(500 + 500 * speedRatio) : 0;
+    var graded = gradeAnswer(q, choiceIdx, elapsedSec, S.meta.timeLimit);
+    var isCorrect = graded.correct, points = graded.points;
 
     var answerKey='qz:'+S.pin+':ans:'+qi+':'+S.playerId;
     var playerKey='qz:'+S.pin+':player:'+S.playerId;
