@@ -1,0 +1,184 @@
+{
+  "formwheelV2/quizV2": {
+    "rooms": {
+      "$pin": {
+        ".read": "auth != null && $pin.matches(/^[0-9]{4}$/)",
+        ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && $pin.matches(/^[0-9]{4}$/) && !data.exists() && newData.exists() && newData.child('hostUid').val() === auth.uid && newData.child('state/phase').val() === 'lobby' && newData.child('state/qIndex').val() === -1 && !newData.hasChild('players')",
+        ".validate": "newData.hasChildren(['hostUid','meta','state','createdAt'])",
+        "hostUid": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+        },
+        "meta": {
+          ".validate": "newData.hasChildren(['questions','timeLimit'])",
+          "questions": {
+            ".validate": "newData.hasChild('0')",
+            "$qi": {
+              ".validate": "$qi.matches(/^[0-9]{1,2}$/) && newData.hasChildren(['text','choices','correct'])",
+              "text": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 2000"
+              },
+              "choices": {
+                ".validate": "newData.hasChildren(['0','1','2','3'])",
+                "0": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+                },
+                "1": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+                },
+                "2": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+                },
+                "3": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "correct": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3 && newData.val() % 1 === 0"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "timeLimit": {
+            ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 120 && newData.val() % 1 === 0"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && newData.val() === now"
+        },
+        "state": {
+          ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && newData.exists() && root.child('formwheelV2/quizV2/rooms').child($pin).child('hostUid').val() === auth.uid && ((data.child('phase').val() === 'lobby' && newData.child('phase').val() === 'question' && newData.child('qIndex').val() === 0) || (data.child('phase').val() === 'question' && newData.child('phase').val() === 'reveal' && newData.child('qIndex').val() === data.child('qIndex').val()) || (data.child('phase').val() === 'reveal' && ((newData.child('phase').val() === 'question' && newData.child('qIndex').val() === data.child('qIndex').val()+1) || (newData.child('phase').val() === 'final' && newData.child('qIndex').val() === data.child('qIndex').val()))))",
+          ".validate": "newData.hasChildren(['phase','qIndex','questionStartedAt']) && ((newData.child('phase').val() === 'lobby' && newData.child('qIndex').val() === -1 && newData.child('questionStartedAt').val() === 0) || ((newData.child('phase').val() === 'question' || newData.child('phase').val() === 'reveal' || newData.child('phase').val() === 'final') && newData.parent().child('meta/questions').child(newData.child('qIndex').val()+'').exists() && (newData.child('phase').val() === 'question' ? newData.child('questionStartedAt').val() === now : newData.child('questionStartedAt').val() === 0)))",
+          "phase": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 8"
+          },
+          "qIndex": {
+            ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 99 && newData.val() % 1 === 0"
+          },
+          "questionStartedAt": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && auth.uid === $uid && !data.exists() && newData.exists() && root.child('formwheelV2/quizV2/rooms').child($pin).child('state/phase').val() === 'lobby' && !newData.hasChild('answers')",
+            ".validate": "newData.hasChild('name')",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30"
+            },
+            "answers": {
+              "$qi": {
+                ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && auth.uid === $uid && data.parent().parent().exists() && !data.exists() && newData.exists() && root.child('formwheelV2/quizV2/rooms').child($pin).child('state/phase').val() === 'question' && $qi === root.child('formwheelV2/quizV2/rooms').child($pin).child('state/qIndex').val()+'' && now <= root.child('formwheelV2/quizV2/rooms').child($pin).child('state/questionStartedAt').val()+root.child('formwheelV2/quizV2/rooms').child($pin).child('meta/timeLimit').val()*1000+2000",
+                ".validate": "newData.hasChildren(['choice','startedAt','answeredAt']) && newData.child('startedAt').val() === root.child('formwheelV2/quizV2/rooms').child($pin).child('state/questionStartedAt').val() && newData.child('answeredAt').val() >= newData.child('startedAt').val()",
+                "choice": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3 && newData.val() % 1 === 0"
+                },
+                "startedAt": {
+                  ".validate": "newData.isNumber() && newData.val() > 0"
+                },
+                "answeredAt": {
+                  ".validate": "newData.isNumber() && newData.val() === now"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "identity": {
+      "$identity": {
+        ".read": "auth != null && $identity.matches(/^(ECHO|NOVA|VOID|RIFT)$/)",
+        "$pin": {
+          ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && !data.exists() && newData.exists() && $identity.matches(/^(ECHO|NOVA|VOID|RIFT)$/) && $pin.matches(/^[0-9]{4}$/) && root.child('formwheelV2/quizV2/rooms').child($pin).child('hostUid').val() === auth.uid",
+          ".validate": "newData.hasChildren(['pin','identity','createdAt']) && newData.child('pin').val() === $pin && newData.child('identity').val() === $identity && newData.child('createdAt').val() === now",
+          "pin": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 4"
+          },
+          "identity": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 4"
+          },
+          "createdAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "library": {
+      ".read": "auth != null",
+      "$id": {
+        ".write": "auth != null && !root.child('formwheelV2/bans').child(auth.uid).exists() && $id.matches(/^[a-z0-9]{10}$/) && !data.exists() && newData.exists() && newData.child('owner').val() === auth.uid",
+        ".validate": "newData.hasChildren(['owner','title','questions','timeLimit','createdAt'])",
+        "owner": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+        },
+        "title": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+        },
+        "questions": {
+          ".validate": "newData.hasChild('0')",
+          "$qi": {
+            ".validate": "$qi.matches(/^[0-9]{1,2}$/) && newData.hasChildren(['text','choices','correct'])",
+            "text": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 2000"
+            },
+            "choices": {
+              ".validate": "newData.hasChildren(['0','1','2','3'])",
+              "0": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+              },
+              "1": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+              },
+              "2": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+              },
+              "3": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "correct": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3 && newData.val() % 1 === 0"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "timeLimit": {
+          ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 120 && newData.val() % 1 === 0"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

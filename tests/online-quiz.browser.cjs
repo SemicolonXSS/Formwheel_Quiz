@@ -1,0 +1,14 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
+const root=path.resolve(__dirname,'..'),sdk=process.env.FIREBASE_SDK_DIR;
+(async()=>{
+ const server=http.createServer((req,res)=>{
+  const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+'/'))return res.writeHead(404).end();
+  try{let buf=fs.readFileSync(file);if(file.endsWith('/assets/app.js'))buf=buf.toString().replace('db = firebase.database();','db = firebase.database(); db.useEmulator("127.0.0.1",19120); firebase.auth().useEmulator("http://127.0.0.1:19121",{disableWarnings:true});').replace('projectId: "formwheel"','projectId: "demo-chatquiz"').replace('databaseURL: "https://formwheel-default-rtdb.firebaseio.com/"','databaseURL: "https://demo-chatquiz-default-rtdb.firebaseio.com/"');
+  res.setHeader('Content-Type',file.endsWith('.html')?'text/html':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/plain');res.end(buf)}catch(e){res.writeHead(404).end()}
+ });await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage']});
+ try{
+  async function make(width){const ctx=await browser.newContext({viewport:{width,height:800}});await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.hostname==='127.0.0.1')return r.continue();if(u.hostname==='www.gstatic.com'&&/firebase-(app|auth|database)-compat.js$/.test(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:fs.readFileSync(path.join(sdk,path.basename(u.pathname)))});return r.abort()});const page=await ctx.newPage();page.on('pageerror',e=>console.error('PAGE ERROR',e.message));await page.goto(origin+'/index.html');return page}
+  const host=await make(1280),guest=await make(390);await host.click('#pickHost');await host.click('#createGame');await host.locator('.pin').waitFor({timeout:20000});const code=await host.locator('.pin').textContent();assert.match(code,/^\d{4}$/);await guest.click('#pickJoin');await guest.fill('#pinInput',code);await guest.fill('#nameInput','검증참가자');await guest.click('#joinBtn');await host.getByText('검증참가자',{exact:true}).waitFor({timeout:10000});await host.click('#startBtn');await guest.locator('.choice-btn').first().waitFor({timeout:15000});await guest.locator('.choice-btn').nth(1).click();await guest.getByText('제출 완료!').waitFor({timeout:10000});await host.getByText(/응답 1명/).waitFor({timeout:10000});console.log('PASS live emulator UI host PC + guest mobile create, join, start, answer');
+ }finally{await browser.close();await new Promise(r=>server.close(r))}
+})().catch(e=>{console.error(e);process.exitCode=1});

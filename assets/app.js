@@ -54,47 +54,55 @@
     return diffDay + '일 전';
   }
 
-  async function storeGet(key){
-    if(!fbReady) return null;
-    try{
-      var snap = await db.ref('data/' + key).once('value');
-      return snap.exists() ? snap.val() : null;
-    }catch(e){
-      return null;
-    }
+  // V2 scopes every operation to one room or one immutable quiz.
+  var ROOT = 'formwheelV2/quizV2', authPromise = null;
+  async function onlineUser(){
+    if(!fbReady || !firebase.auth) throw Error('온라인 인증을 사용할 수 없습니다.');
+    if(!authPromise)authPromise=new Promise((resolve,reject)=>{
+      var auth=firebase.auth(), stop=auth.onAuthStateChanged(async user=>{
+        stop();try{resolve(user || (await auth.signInAnonymously()).user);}catch(e){reject(e);}
+      },reject);
+    }).catch(e=>{authPromise=null;throw e;});
+    return authPromise;
   }
-  async function storeSet(key, val){
-    if(!fbReady) return false;
-    try{
-      await db.ref('data/' + key).set(val);
-      return true;
-    }catch(e){
-      return false;
+  function paths(key){
+    var a=key.split(':'),base=ROOT+'/rooms/'+a[1];
+    if(a[1]==='identity')return ROOT+'/identity/'+a[2]+'/'+(a[3]||'');
+    if(!/^\d{4}$/.test(a[1]))throw Error('invalid room code');
+    if(a[2]==='meta'||a[2]==='state')return base+'/'+a[2];
+    if(a[2]==='player')return base+'/players/'+(a[3]||'');
+    if(a[2]==='ans')return base+'/players/'+a[4]+'/answers/'+a[3];
+    throw Error('invalid quiz key');
+  }
+  async function storeGet(key){
+    if(!fbReady)return null;
+    await onlineUser();
+    var value=(await db.ref(paths(key)).once('value')).val();
+    var parts=key.split(':');
+    if(value && parts[2]==='player'){
+      value.score=Object.entries(value.answers||{}).reduce((total,[index,a])=>total+scoreRecord(a,index).points,0);
     }
+    if(value && parts[2]==='ans'){value.points=scoreRecord(value,parts[3]).points;}
+    return value;
+  }
+  function scoreRecord(record,index){
+    var q=S.meta?.questions?.[Number(index)];
+    if(!q || !Number.isFinite(record?.answeredAt) || !Number.isFinite(record?.startedAt))return {correct:false,points:0};
+    return gradeAnswer(q,record.choice,Math.max(0,(record.answeredAt-record.startedAt)/1000),S.meta.timeLimit);
+  }
+  async function storeSet(key,val){
+    await onlineUser();
+    await db.ref(paths(key)).set(val);return true;
   }
   async function storeList(prefix){
-    if(!fbReady) return [];
-    try{
-      var snap = await db.ref('data')
-        .orderByKey()
-        .startAt(prefix)
-        .endAt(prefix + '\uf8ff')
-        .once('value');
-      var val = snap.val() || {};
-      return Object.keys(val);
-    }catch(e){
-      return [];
-    }
+    await onlineUser();
+    var a=prefix.split(':');
+    var snap=await db.ref(a[2]==='ans'?ROOT+'/rooms/'+a[1]+'/players':paths(prefix)).once('value');
+    var val=snap.val()||{};
+    return Object.keys(val).filter(id=>a[2]!=='ans'||val[id]?.answers?.[a[3]]).map(id=>prefix+id);
   }
-  // Saves a reusable copy of the quiz to a shared library (used by FormWheel Battle)
-  async function saveToLibrary(quizId, payload){
-    if(!fbReady) return false;
-    try{
-      await db.ref('quizzes/' + quizId).set(payload);
-      return true;
-    }catch(e){
-      return false;
-    }
+  async function saveToLibrary(quizId,payload){
+    var user=await onlineUser();await db.ref(ROOT+'/library/'+quizId).set({...payload,owner:user.uid});
   }
 
   // ---------- local draft (temporary save) ----------
@@ -408,28 +416,30 @@
       if(!validateQuestions(qs)) return;
       if(!fbReady){ errEl.textContent='온라인 연결 후 게임을 만들어주세요.'; return; }
       errEl.textContent = '생성 중...';
+      var createBtn=document.getElementById('createGame');createBtn.disabled=true;
+      try{var user=await onlineUser();
+      S.meta = { questions: qs.map(function(q){ return { text: q.text, choices: q.choices.slice(), correct: q.correct }; }), timeLimit: draftTimeLimit };
       var pin = null;
       for(var a=0;a<8;a++){
         var candidate = genPin();
-        var exists = await storeGet('qz:'+candidate+':meta');
-        if(!exists){ pin = candidate; break; }
+        var candidateRef=db.ref(ROOT+'/rooms/'+candidate);if((await candidateRef.once('value')).exists())continue;
+        var tx=await candidateRef.transaction(old=>old===null?{hostUid:user.uid,meta:S.meta,state:{phase:'lobby',qIndex:-1,questionStartedAt:0},createdAt:firebase.database.ServerValue.TIMESTAMP}:undefined,undefined,false);
+        if(tx.committed){pin=candidate;break;}
       }
       if(!pin){
         errEl.textContent = '코드 생성에 실패했어요. 다시 시도해주세요.';
         return;
       }
       S.pin = pin;
-      S.meta = { questions: qs.map(function(q){ return { text: q.text, choices: q.choices.slice(), correct: q.correct }; }), timeLimit: draftTimeLimit };
-      await storeSet('qz:'+pin+':meta', S.meta);
-      await storeSet('qz:'+pin+':state', { phase: 'lobby', qIndex: -1, questionStartedAt: 0 });
-      if(IDENTITIES.includes(identityMode)){var published=await storeSet('qz:identity:'+identityMode+':'+pin,{pin:pin,identity:identityMode,createdAt:Date.now()});if(!published){errEl.textContent='방은 만들어졌지만 Identity 목록 등록에 실패했어요. 숫자 코드 '+pin+'으로 참가할 수 있어요.';}}
+
+      if(IDENTITIES.includes(identityMode)){var published=await storeSet('qz:identity:'+identityMode+':'+pin,{pin:pin,identity:identityMode,createdAt:firebase.database.ServerValue.TIMESTAMP}).catch(()=>false);if(!published){errEl.textContent='방은 만들어졌지만 Identity 목록 등록에 실패했어요. 숫자 코드 '+pin+'으로 참가할 수 있어요.';}}
       
-      saveToLibrary(uid(10), {
+      await saveToLibrary(uid(10), {
         title: (S.draftTitle || '').trim() || '제목 없는 Quiz',
         questions: S.meta.questions,
         timeLimit: S.meta.timeLimit,
-        createdAt: Date.now()
-      });
+        createdAt: firebase.database.ServerValue.TIMESTAMP
+      }).catch(e=>console.warn('Quiz library save failed',e));
       // 임시저장은 게임을 배포해도 삭제하지 않고 그대로 유지합니다.
       if(currentDraftId){
         persistCurrentDraft();
@@ -437,6 +447,7 @@
       S.role = 'host';
       S._qIndex = 0;
       goto('host-lobby');
+      }catch(e){errEl.textContent='생성 실패: '+e.message;}finally{createBtn.disabled=false;}
     };
   }
 
@@ -458,7 +469,7 @@
 
     document.getElementById('startBtn').onclick = async function(){
       S._qIndex = 0;
-      await storeSet('qz:'+S.pin+':state', { phase: 'question', qIndex: 0, questionStartedAt: Date.now() });
+      await storeSet('qz:'+S.pin+':state', { phase: 'question', qIndex: 0, questionStartedAt: firebase.database.ServerValue.TIMESTAMP });
       goto('host-question');
     };
     document.getElementById('cancelBtn').onclick = function(){ resetToHome(); };
@@ -602,7 +613,7 @@
       } else {
         var nextI = qi + 1;
         S._qIndex = nextI;
-        await storeSet('qz:'+S.pin+':state', { phase: 'question', qIndex: nextI, questionStartedAt: Date.now() });
+        await storeSet('qz:'+S.pin+':state', { phase: 'question', qIndex: nextI, questionStartedAt: firebase.database.ServerValue.TIMESTAMP });
         goto('host-question');
       }
     };
@@ -664,15 +675,18 @@
       if(!/^\d{4}$/.test(pin)){ errEl.textContent = '4자리 코드를 입력해주세요.'; return; }
       if(!name){ errEl.textContent = '닉네임을 입력해주세요.'; return; }
       errEl.textContent = '확인 중...';
+      try{var user=await onlineUser();
       var meta = await storeGet('qz:'+pin+':meta');
       if(!meta){ errEl.textContent = '존재하지 않는 코드예요. 다시 확인해주세요.'; return; }
       S.pin = pin;
       S.meta = meta;
-      S.playerId = uid(8);
+      S.playerId = user.uid;
       S.playerName = name;
       S.role = 'player';
-      await storeSet('qz:'+pin+':player:'+S.playerId, { name: name, score: 0 });
+      var joined=await db.ref(paths('qz:'+pin+':player:'+S.playerId)).transaction(old=>old===null?{name:name}:undefined,undefined,false);
+      if(!joined.committed&&!joined.snapshot.exists())throw Error('참가하지 못했습니다.');
       goto('player-lobby');
+      }catch(e){errEl.textContent='참가 실패: '+e.message;}
     };
   }
 
@@ -825,14 +839,14 @@
     var playerKey='qz:'+S.pin+':player:'+S.playerId;
     if(!fbReady){alert('온라인 연결 후 다시 제출해주세요.');return;}
     try{
-      var result=await db.ref('data').transaction(function(data){
-        if(!data || data[answerKey] || !data[playerKey])return;
-        data[answerKey]={choice:choiceIdx,points:points,answeredAt:Date.now()};
-        data[playerKey].score=Number(data[playerKey].score||0)+points;
-        return data;
+      var state=await storeGet('qz:'+S.pin+':state');
+      if(state?.phase!=='question'||state.qIndex!==qi)throw Error('문제가 이미 종료됐습니다.');
+      var result=await db.ref(paths(answerKey)).transaction(function(old){
+        return old===null?{choice:choiceIdx,startedAt:state.questionStartedAt,answeredAt:firebase.database.ServerValue.TIMESTAMP}:undefined;
       },undefined,false);
-      if(result.committed)S.lastAnswer={choice:choiceIdx,points:points,correct:isCorrect};
-      else {var existing=await storeGet(answerKey);if(existing)S.lastAnswer={choice:existing.choice,points:existing.points,correct:existing.choice===q.correct};}
+      var existing=result.snapshot.val();
+      if(existing){var grade=scoreRecord(existing,qi);S.lastAnswer={choice:existing.choice,points:grade.points,correct:grade.correct};}
+      else throw Error('응답이 저장되지 않았습니다.');
     }catch(error){
       document.querySelectorAll('#choiceGrid .choice-btn').forEach(function(b){b.disabled=false});
       alert('답안 저장에 실패했습니다. 다시 제출해주세요.');return;
