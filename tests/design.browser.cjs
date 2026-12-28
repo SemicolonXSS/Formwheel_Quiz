@@ -9,7 +9,10 @@ await page.goto(origin+'/index.html?utm_source=chatgpt');
 await page.locator("main").first().waitFor({state:'visible'});
 await page.locator("#pickHost").first().waitFor({state:'visible'});await page.locator("#pickJoin").first().waitFor({state:'visible'});
 assert.equal(await page.evaluate(()=>{const s=[...document.styleSheets].find(s=>s.href?.includes('design-refresh.css'));return Boolean(s&&s.cssRules.length)}),true,'new design stylesheet failed to load');
+
+assert.equal(await page.locator('#pickHost').evaluate(e=>e.tagName),'BUTTON');assert.equal(await page.locator('#pickJoin').evaluate(e=>e.tagName),'BUTTON');
+assert.ok(await page.locator('#pickHost').evaluate(e=>e.getBoundingClientRect().height)>=100);
 const metrics=await page.evaluate(()=>{const sheet=[...document.styleSheets].find(s=>s.href?.includes('design-refresh.css'));const after=document.documentElement.scrollWidth;sheet.disabled=true;const before=document.documentElement.scrollWidth;sheet.disabled=false;return {after,before,width:innerWidth};});
 assert.ok(metrics.after<=Math.max(metrics.before,metrics.width)+1,'new design must not increase horizontal overflow '+JSON.stringify(metrics));
-await page.click('#pickHost'); await page.locator('#dryRunBtn').waitFor(); await page.click('#dryRunBtn'); await page.locator('.choice-btn').first().waitFor();
+await page.locator('#pickHost').focus();await page.keyboard.press('Enter'); await page.locator('#dryRunBtn').waitFor(); await page.click('#dryRunBtn'); await page.locator('.choice-btn').first().waitFor();
 await ctx.close();console.log('PASS actual index entry '+width+'px; design loaded, primary controls reachable, local-only interaction, no additional overflow');}}finally{await browser?.close();await new Promise(r=>server.close(r))}})().catch(e=>{console.error(e);process.exitCode=1});

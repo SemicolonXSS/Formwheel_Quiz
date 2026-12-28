@@ -288,8 +288,8 @@
         '<p class="sub">각자 폰이나 PC로 접속해서 실시간으로 맞히는 퀴즈예요. 이 게임의 점수는 저장되지 않고, 창을 닫으면 사라져요.</p>' +
         draftsHtml +
         '<div class="home-choice">' +
-          '<div class="home-card" id="pickHost"><h3>퀴즈 만들기</h3><p>문제를 준비하고 참가 코드를 발급해요. 큰 화면(발표용)에 띄워두세요.</p></div>' +
-          '<div class="home-card" id="pickJoin"><h3>참가하기</h3><p>진행자에게 받은 코드를 입력하고 닉네임으로 들어가요.</p></div>' +
+          '<button type="button" class="home-card" id="pickHost"><span class="home-card-title">퀴즈 만들기</span><span class="home-card-description">문제를 준비하고 참가 코드를 발급해요. 큰 화면(발표용)에 띄워두세요.</span></button>' +
+          '<button type="button" class="home-card" id="pickJoin"><span class="home-card-title">참가하기</span><span class="home-card-description">진행자에게 받은 코드를 입력하고 닉네임으로 들어가요.</span></button>' +
         '</div>' +
       '</div></main>';
     wireNavbar();
