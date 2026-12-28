@@ -11,6 +11,6 @@ jobs:
         with: {node-version: 22}
       - run: node scripts/check-syntax.cjs
       - run: node --test tests/question-bank.test.cjs
-      - run: npm install --no-save --ignore-scripts playwright@1.55.0
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1
       - run: npx playwright install --with-deps chromium
       - run: node tests/dry-run.browser.cjs
