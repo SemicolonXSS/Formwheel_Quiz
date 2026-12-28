@@ -716,17 +716,37 @@
     pollPlayerState();
   }
 
+  // Resume from the latest room phase even if the client missed a short reveal.
+  // Ignore requests started on an older screen/room (mobile resume and slow networks).
+  var playerPollBusy = false;
   async function pollPlayerState(){
-    var st = await storeGet('qz:'+S.pin+':state');
-    if(!st) return;
-    if(st.phase === 'question'){
-      S._qIndex = st.qIndex;
-      S._questionStartedAt = st.questionStartedAt;
-      S.lastAnswer = null;
-      goto('player-question');
-    } else if(st.phase === 'final'){
-      goto('player-final');
-    }
+    if(playerPollBusy || !S.pin || S.role!=='player') return;
+    playerPollBusy=true;
+    var pin=S.pin,screen=S.screen,qi=S._qIndex,playerId=S.playerId;
+    var current=()=>S.pin===pin && S.screen===screen && S._qIndex===qi && S.playerId===playerId;
+    try {
+      var st = await storeGet('qz:'+pin+':state');
+      if(!st || !current()) return;
+      if(st.phase === 'final'){
+        goto('player-final');
+      } else if(st.phase === 'question' && (screen==='player-lobby' || st.qIndex!==qi)){
+        var saved=await storeGet('qz:'+pin+':ans:'+st.qIndex+':'+playerId);
+        if(!current()) return;
+        S._qIndex = st.qIndex;
+        S._questionStartedAt = st.questionStartedAt;
+        S.lastAnswer = saved?{choice:saved.choice,...scoreRecord(saved,st.qIndex)}:null;
+        goto(saved?'player-waiting':'player-question');
+      } else if(st.phase === 'reveal' && screen!=='player-reveal'){
+        var answer=await storeGet('qz:'+pin+':ans:'+st.qIndex+':'+playerId);
+        if(!current()) return;
+        S._qIndex=st.qIndex;
+        S.lastAnswer=answer?{choice:answer.choice,...scoreRecord(answer,st.qIndex)}:null;
+        goto('player-reveal');
+      }
+    }catch(error){
+      // Retry on the next poll; a transient read failure must not freeze gameplay.
+      console.warn('Quiz state refresh failed',error);
+    }finally{playerPollBusy=false;}
   }
 
   function validateQuestions(qs){
@@ -814,16 +834,12 @@
       }
     }, 200);
 
-    pollTimer = setInterval(async function(){
-      var st = await storeGet('qz:'+S.pin+':state');
-      if(st && st.phase === 'reveal' && st.qIndex === qi){
-        goto('player-reveal');
-      }
-    }, 1000);
+    pollTimer = setInterval(pollPlayerState, 1000);
   }
 
   async function submitAnswer(choiceIdx){
-    var qi = S._qIndex;
+    var qi = S._qIndex, pin=S.pin, playerId=S.playerId;
+    var stillCurrent=()=>S.pin===pin && S.playerId===playerId && S._qIndex===qi;
     var q = S.meta.questions[qi];
     document.querySelectorAll('#choiceGrid .choice-btn').forEach(function(b){
       b.disabled = true;
@@ -840,19 +856,22 @@
     if(!fbReady){alert('온라인 연결 후 다시 제출해주세요.');return;}
     try{
       var state=await storeGet('qz:'+S.pin+':state');
+      if(!stillCurrent())return;
       if(state?.phase!=='question'||state.qIndex!==qi)throw Error('문제가 이미 종료됐습니다.');
       var result=await db.ref(paths(answerKey)).transaction(function(old){
         return old===null?{choice:choiceIdx,startedAt:state.questionStartedAt,answeredAt:firebase.database.ServerValue.TIMESTAMP}:undefined;
       },undefined,false);
+      if(!stillCurrent())return;
       var existing=result.snapshot.val();
       if(existing){var grade=scoreRecord(existing,qi);S.lastAnswer={choice:existing.choice,points:grade.points,correct:grade.correct};}
       else throw Error('응답이 저장되지 않았습니다.');
     }catch(error){
-      document.querySelectorAll('#choiceGrid .choice-btn').forEach(function(b){b.disabled=false});
+      if(!stillCurrent()||S.screen!=='player-question')return;
+      document.querySelectorAll('#choiceGrid .choice-btn').forEach(function(b){b.disabled=false;b.classList.remove('picked','dim')});
       alert('답안 저장에 실패했습니다. 다시 제출해주세요.');return;
     }
 
-    setTimeout(function(){ if(S.screen === 'player-question') goto('player-waiting'); }, 500);
+    setTimeout(function(){ if(stillCurrent()&&S.screen === 'player-question') goto('player-waiting'); }, 500);
   }
 
   function renderPlayerWaiting(){
@@ -866,12 +885,7 @@
         '</div>' +
       '</div></main>';
     wireNavbar();
-    pollTimer = setInterval(async function(){
-      var st = await storeGet('qz:'+S.pin+':state');
-      if(st && st.phase === 'reveal' && st.qIndex === S._qIndex){
-        goto('player-reveal');
-      }
-    }, 1000);
+    pollTimer = setInterval(pollPlayerState, 1000);
   }
 
   // ---------- PLAYER: reveal ----------
@@ -891,18 +905,7 @@
       '</div></main>';
     wireNavbar();
 
-    pollTimer = setInterval(async function(){
-      var st = await storeGet('qz:'+S.pin+':state');
-      if(!st) return;
-      if(st.phase === 'question' && st.qIndex !== S._qIndex){
-        S._qIndex = st.qIndex;
-        S._questionStartedAt = st.questionStartedAt;
-        S.lastAnswer = null;
-        goto('player-question');
-      } else if(st.phase === 'final'){
-        goto('player-final');
-      }
-    }, 1200);
+    pollTimer = setInterval(pollPlayerState, 1200);
   }
 
   // ---------- PLAYER: final ----------
