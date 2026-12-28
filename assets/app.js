@@ -169,6 +169,7 @@
       title: S.draftTitle || '',
       timeLimit: draftTimeLimit,
       questions: S.draftQuestions,
+      drawMode: draftDrawMode, drawCount: draftDrawCount,
       savedAt: savedAt
     });
     var statusEl = document.getElementById('saveStatus');
@@ -183,6 +184,7 @@
   var pollTimer = null;
   var questionTickTimer = null;
   var draftTimeLimit = 20;
+  var draftDrawMode = "all", draftDrawCount = 1;
   var lobbyPlayers = [];
   var hostAnswerCount = 0;
 
@@ -295,7 +297,7 @@
       currentDraftId = null;
       S.draftQuestions = defaultQuestions();
       S.draftTitle = '';
-      draftTimeLimit = 20;
+      draftTimeLimit = 20; draftDrawMode = 'all'; draftDrawCount = 1;
       goto('host-setup');
     };
     document.getElementById('pickJoin').onclick = function(){ goto('join'); };
@@ -310,7 +312,7 @@
         currentDraftId = id;
         S.draftQuestions = (d.questions && d.questions.length) ? d.questions : defaultQuestions();
         S.draftTitle = d.title || '';
-        draftTimeLimit = d.timeLimit || 20;
+        draftTimeLimit = d.timeLimit || 20; draftDrawMode = d.drawMode==='random'?'random':'all'; draftDrawCount = Number.isInteger(d.drawCount)&&d.drawCount>0?d.drawCount:1;
         goto('host-setup');
       };
     });
@@ -339,6 +341,7 @@
         '<div class="field"><label class="flabel">Quiz 제목</label><input type="text" id="quizTitleInput" maxlength="30" placeholder="예: 상식 퀴즈" value="' + escapeHtml(S.draftTitle || '') + '" /></div>' +
         '<div class="field"><label class="flabel">문제당 제한 시간</label><div class="seglist" id="timeSeg">' + timeSegHtml + '</div></div>' +
         '<div class="field"><label class="flabel">참가 코드 유형</label><select id="identityMode" class="choice-input" style="width:100%;padding:12px;border-radius:10px"><option value="number">기본 숫자 코드</option>'+IDENTITIES.map(function(id){return '<option value="'+id+'" '+(identityMode===id?'selected':'')+'>'+id+' Identity 공개 방</option>'}).join('')+'</select><p class="sub" style="margin:7px 0 0">Identity 방도 별도의 숫자 코드가 생성되며, 같은 Identity로 여러 방을 만들 수 있어요.</p></div>' +
+        '<section class="field" style="padding:12px;border:1px solid #94b7cb;border-radius:12px;margin-bottom:14px"><label class="flabel" for="drawMode">문제은행 출제 방식</label><select id="drawMode" class="choice-input" style="width:100%;padding:12px"><option value="all">전체 문제 · 작성한 순서</option><option value="random">지정 개수 무작위 출제 · 중복 없음</option></select><label class="flabel" for="drawCount" style="margin-top:10px">출제할 문제 수</label><input id="drawCount" type="number" min="1" step="1" style="width:100%;max-width:130px"><p class="sub" id="drawHint" role="status">작성한 문제 전체를 문제은행으로 보관합니다.</p><p class="sub">테스트 플레이와 실제 방 생성에 적용해요. 같은 문제 문구는 한 번만 출제하며 문제은행 원본은 이 기기에 그대로 보존됩니다. 한 게임 최대 100개입니다.</p></section>' +
         '<div id="qlist"></div>' +
         '<button class="btn ghost" id="addQ" style="margin-bottom:12px;">질문 추가</button>' +
         '<button class="btn ghost" id="saveDraftBtn" style="margin-bottom:18px;">지금 임시저장</button>' +
@@ -350,6 +353,14 @@
 
     document.getElementById('identityMode').value=identityMode;
     document.getElementById('identityMode').onchange=function(){identityMode=this.value};
+    var modeSelect=document.getElementById('drawMode'), countField=document.getElementById('drawCount');
+    function updateDrawInfo(){
+      var available=QuizQuestionBank.uniqueCount(qs);countField.max=Math.max(1,Math.min(100,available));countField.disabled=draftDrawMode!=='random';
+      document.getElementById('drawHint').textContent='문제은행 '+qs.length+'개 · 서로 다른 문제 '+available+'개';
+    }
+    modeSelect.value=draftDrawMode;countField.value=draftDrawCount;updateDrawInfo();
+    modeSelect.onchange=function(){draftDrawMode=this.value;updateDrawInfo();scheduleDraftAutosave();};
+    countField.oninput=function(){draftDrawCount=this.valueAsNumber; scheduleDraftAutosave();};
     var qlist = document.getElementById('qlist');
     qlist.innerHTML = qs.map(function(q, qi){
       var choicesHtml = q.choices.map(function(c, ci){
@@ -372,7 +383,7 @@
       el.onclick = function(){ draftTimeLimit = parseInt(el.dataset.t, 10); renderHostSetup(); scheduleDraftAutosave(); };
     });
     qlist.querySelectorAll('.qtext-input').forEach(function(el){
-      el.oninput = function(){ qs[+el.dataset.qi].text = el.value; scheduleDraftAutosave(); };
+      el.oninput = function(){ qs[+el.dataset.qi].text = el.value; updateDrawInfo(); scheduleDraftAutosave(); };
     });
     qlist.querySelectorAll('.choice-input').forEach(function(el){
       el.oninput = function(){ qs[+el.dataset.qi].choices[+el.dataset.ci] = el.value; scheduleDraftAutosave(); };
@@ -408,17 +419,20 @@
 
     document.getElementById('dryRunBtn').onclick = function(){
       if(!validateQuestions(qs)) return;
-      dryRun = {questions: qs.map(q=>({text:q.text,choices:q.choices.slice(),correct:q.correct})), timeLimit:draftTimeLimit,index:0,results:[],startedAt:Date.now()};
+      var drawn=chooseQuestions(qs);if(!drawn)return;
+      persistCurrentDraft();
+      dryRun = {questions: drawn, timeLimit:draftTimeLimit,index:0,results:[],startedAt:Date.now()};
       goto('dry-run');
     };
     document.getElementById('createGame').onclick = async function(){
       var errEl = document.getElementById('createErr');
       if(!validateQuestions(qs)) return;
+      var drawn=chooseQuestions(qs);if(!drawn)return;
       if(!fbReady){ errEl.textContent='온라인 연결 후 게임을 만들어주세요.'; return; }
       errEl.textContent = '생성 중...';
       var createBtn=document.getElementById('createGame');createBtn.disabled=true;
       try{var user=await onlineUser();
-      S.meta = { questions: qs.map(function(q){ return { text: q.text, choices: q.choices.slice(), correct: q.correct }; }), timeLimit: draftTimeLimit };
+      S.meta = { questions: drawn, timeLimit: draftTimeLimit };
       var pin = null;
       for(var a=0;a<8;a++){
         var candidate = genPin();
@@ -436,14 +450,12 @@
       
       await saveToLibrary(uid(10), {
         title: (S.draftTitle || '').trim() || '제목 없는 Quiz',
-        questions: S.meta.questions,
+        questions: QuizQuestionBank.cloneAll(qs.length<=100?qs:drawn),
         timeLimit: S.meta.timeLimit,
         createdAt: firebase.database.ServerValue.TIMESTAMP
       }).catch(e=>console.warn('Quiz library save failed',e));
       // 임시저장은 게임을 배포해도 삭제하지 않고 그대로 유지합니다.
-      if(currentDraftId){
-        persistCurrentDraft();
-      }
+      persistCurrentDraft();
       S.role = 'host';
       S._qIndex = 0;
       goto('host-lobby');
@@ -749,6 +761,10 @@
     }finally{playerPollBusy=false;}
   }
 
+  function chooseQuestions(qs){
+    try{var chosen=draftDrawMode==='random'?QuizQuestionBank.draw(qs,draftDrawCount):QuizQuestionBank.cloneAll(qs);if(chosen.length>100)throw Error('한 게임에는 최대 100개까지 출제할 수 있어요. 무작위 출제 개수를 줄여주세요.');return chosen;}
+    catch(error){document.getElementById('createErr').textContent=error.message;return null;}
+  }
   function validateQuestions(qs){
     if(!qs.length || qs.some(q=>!q.text.trim() || q.choices.length!==4 || q.choices.some(c=>!c.trim()) || !Number.isInteger(q.correct) || q.correct<0 || q.correct>3)){
       document.getElementById('createErr').textContent='모든 문제와 보기 4개, 정답을 채워주세요.';

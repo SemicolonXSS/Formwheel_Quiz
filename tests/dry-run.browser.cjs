@@ -43,7 +43,17 @@ const root = path.resolve(__dirname, '..');
   await page.getByText('수도?').waitFor();
   await page.click('#dryExit'); assert.equal(await page.locator('.qtext-input').first().inputValue(),'수도?');
   assert.equal(await page.evaluate(()=>window.__dbAccess),0);assert.deepEqual(errors,[]);
-  await page.close();console.log('PASS dry-run workflow '+width+'px · zero Firebase calls');
+  // Choose a random amount from the bank without replacing the saved source.
+  await page.locator('#drawMode').selectOption('random');await page.locator('#drawCount').fill('5');await page.click('#dryRunBtn');
+  await page.getByText(/서로 다른 문제 4개 중/).waitFor();
+  await page.locator('#drawCount').fill('2');await page.click('#dryRunBtn');
+  const prompts=[];
+  for(let n=0;n<2;n++){await page.locator('.choice-btn').first().waitFor();prompts.push(await page.locator('.choice-btn').first().innerText());await page.locator('.choice-btn').first().click();await page.click('#dryNext');}
+  await page.getByText('테스트 결과').waitFor();assert.equal(new Set(prompts).size,2);
+  await page.click('#dryExit');assert.equal(await page.locator('.qedit-card').count(),4);assert.equal(await page.locator('#drawCount').inputValue(),'2');
+  await page.reload();await page.locator('.resume-draft').first().click();assert.equal(await page.locator('.qedit-card').count(),4);assert.equal(await page.locator('#drawMode').inputValue(),'random');assert.equal(await page.locator('#drawCount').inputValue(),'2');
+  assert.equal(await page.evaluate(()=>window.__dbAccess),0);assert.deepEqual(errors,[]);
+  await page.close();console.log('PASS dry-run and random question bank '+width+'px · two distinct questions; full draft; zero Firebase calls');
  }
  }finally{await browser?.close();await new Promise(r=>server.close(r))}
 })().catch(e=>{console.error(e);process.exitCode=1});
